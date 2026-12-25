@@ -1,5 +1,7 @@
 # EVAL da loja (congelada em 25/12/2026, antes do código)
 
+Os itens 1 a 13 vêm da loja da Taverna. O item 14 foi escrito com a adaptação para motos, no mesmo dia.
+
 **GOAL:** loja que funciona de ponta a ponta em ambiente isolado, com dados sintéticos e pagamento desativado.
 
 | # | Critério | Passa se |
