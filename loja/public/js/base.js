@@ -60,14 +60,26 @@ function gravar(n, v) {
 export const LINHAS = 50 // o mesmo limite do pedido no banco
 export function itens() {
   const v = ler('carrinho')
-  return Array.isArray(v) ? v.filter((i) => Number.isInteger(i?.variacao_id) && i.quantidade >= 1 && i.quantidade <= 20) : []
+  return Array.isArray(v) ? v.filter((i) => Number.isInteger(i?.variacao_id) && i.quantidade >= 1 && i.quantidade <= 20).slice(0, LINHAS) : []
 }
 function mostrarConta() {
   const n = itens().reduce((s, i) => s + i.quantidade, 0)
   $('conta-itens').hidden = !n
   $('conta-itens').replaceChildren(String(n), h('span', { class: 'oculto' }, n === 1 ? ' item' : ' itens'))
 }
-function guardar(lista) { gravar('carrinho', lista); mostrarConta() }
+function guardar(lista) {
+  gravar('carrinho', lista)
+  // Carrinho vazio encerra a compra: a mesma lista, mais tarde, é outro pedido.
+  if (!lista.length) gravar('chave', null)
+  mostrarConta()
+}
+// 'pendente' guarda o que falta mandar para a conta: 'juntar' (acabou de entrar) ou true (mudou sem conseguir enviar).
+async function enviarCarrinho() {
+  const juntar = ler('pendente') === 'juntar'
+  const lista = await api('PUT', 'carrinho', { itens: itens(), juntar })
+  gravar('pendente', null)
+  if (juntar) guardar(lista)
+}
 
 // A conta manda; o aparelho guarda uma cópia e o que ainda não conseguiu enviar.
 export async function mudarCarrinho(fazer) {
@@ -75,11 +87,11 @@ export async function mudarCarrinho(fazer) {
   const lista = fazer(itens()).filter((i) => i.quantidade > 0).map((i) => ({ variacao_id: i.variacao_id, quantidade: Math.min(20, i.quantidade) }))
   guardar(lista)
   if ((await sessao.catch(() => null))?.conta) {
-    gravar('pendente', true)
-    await api('PUT', 'carrinho', { itens: lista }).then(() => gravar('pendente', null), () => {})
+    if (ler('pendente') !== 'juntar') gravar('pendente', true)
+    await enviarCarrinho().catch(() => {})
   }
 }
-export async function juntarCarrinho() { guardar(await api('PUT', 'carrinho', { itens: itens(), juntar: true })); gravar('pendente', null) }
+export async function juntarCarrinho() { gravar('pendente', 'juntar'); await enviarCarrinho() }
 
 // Uma chave por conteúdo de carrinho: repetir o envio depois de uma falha não cria outro pedido.
 export function chaveDaCompra(lista) {
@@ -100,7 +112,7 @@ export const sessao = api('GET', 'sessao').then(async (s) => {
     $('link-conta').textContent = 'Conta'
     $('link-conta').href = '/conta/'
     $('link-painel').hidden = !s.conta.papel
-    if (ler('pendente')) await api('PUT', 'carrinho', { itens: itens() }).then(() => gravar('pendente', null), () => {})
+    if (ler('pendente')) await enviarCarrinho().catch(() => {})
     else await api('GET', 'carrinho').then(guardar, () => {})
   }
   return s

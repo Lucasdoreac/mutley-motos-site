@@ -37,9 +37,9 @@ const lerForm = (f) => Object.fromEntries([...f.elements].filter((c) => c.name).
 const emSlug = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 const SLUG = { pattern: '[a-z0-9]+(-[a-z0-9]+)*', title: 'Letras minúsculas sem acento, números e hífen', autocapitalize: 'none', spellcheck: 'false' }
 
-const procurar = (rotulo, valor, url) => {
+const procurar = (nome, rotulo, valor, url) => {
   const id = `c${++serie}`
-  return h('form', { role: 'search', 'aria-label': rotulo, class: 'procurar', onsubmit: (e) => { e.preventDefault(); location.hash = url(e.currentTarget.elements.busca.value.trim()) } }, h('label', { for: id }, rotulo),
+  return h('form', { role: 'search', 'aria-label': nome, class: 'procurar', onsubmit: (e) => { e.preventDefault(); location.hash = url(e.currentTarget.elements.busca.value.trim()) } }, h('label', { for: id }, rotulo),
     h('div', { class: 'junto' }, h('input', { id, name: 'busca', type: 'search', value: valor, maxlength: '80', autocapitalize: 'none', spellcheck: 'false' }), h('button', { type: 'submit', class: 'leve' }, 'Procurar')))
 }
 
@@ -47,7 +47,7 @@ async function pedidos(b) {
   const status = b.get('status') ?? '', busca = b.get('busca') ?? '', pagina = Number(b.get('pagina')) || 1
   const d = await api('GET', `painel/pedidos?${new URLSearchParams({ status, busca, pagina })}`), ultima = Math.max(1, Math.ceil(d.total / 20))
   const url = (s, p, q = busca) => `#pedidos?${new URLSearchParams({ ...(s && { status: s }), ...(q && { busca: q }), ...(p > 1 && { pagina: p }) })}`
-  return [h('h2', {}, 'Pedidos'), procurar('Número do pedido ou começo do e-mail', busca, (q) => url(status, 1, q)),
+  return [h('h2', {}, 'Pedidos'), procurar('Procurar pedidos', 'Número do pedido ou começo do e-mail', busca, (q) => url(status, 1, q)),
     h('nav', { class: 'categorias', 'aria-label': 'Situação' }, [['', 'Todos'], ...Object.entries(SITUACAO)].map(([s, t]) => h('a', { href: url(s), 'aria-current': s === status ? 'true' : null }, t))),
     ...(d.pedidos.length ? d.pedidos.map((p) => {
       const nota = campo('Recado para o cliente (opcional)', 'nota', '', { maxlength: '300' })
@@ -68,7 +68,7 @@ async function produtos(b) {
   const d = await api('GET', `painel/produtos?${new URLSearchParams({ q, acabando: acabando ? '1' : '', pagina })}`), ultima = Math.max(1, Math.ceil(d.total / d.por_pagina))
   const url = (m) => { const x = { q, acabando: acabando && '1', ...m }; return `#produtos?${new URLSearchParams(Object.entries(x).filter(([, v]) => v))}` }
   return [h('h2', {}, 'Produtos'), admin() && h('div', { class: 'acoes' }, h('a', { class: 'botao', href: '#produto?id=novo' }, 'Novo produto')),
-    procurar('Nome, SKU ou marca', q, (v) => url({ q: v })),
+    procurar('Procurar produtos', 'Nome, SKU ou marca', q, (v) => url({ q: v })),
     h('nav', { class: 'categorias', 'aria-label': 'Estoque' }, [[false, 'Todos'], [true, 'Acabando: 2 ou menos']].map(([v, t]) => h('a', { href: url({ acabando: v && '1' }), 'aria-current': v === acabando ? 'true' : null }, t))),
     !d.total && h('p', {}, 'Nenhum produto encontrado.'),
     d.total > 0 && h('table', { class: 'empilha' }, h('thead', {}, h('tr', {}, ['Produto', 'Categoria', 'Na loja'].map((t) => h('th', { scope: 'col' }, t)), h('th', { scope: 'col', class: 'num' }, 'Estoque'))),
