@@ -223,8 +223,8 @@ await passo('painel: pedido anda, cliente vê, cancelar devolve estoque', async 
 await passo('painel: acha pedido pelo e-mail, mostra equipe e histórico do estoque', async () => {
   await dona.goto(`${LOJA}/painel/#pedidos`)
   await dona.getByLabel('Número do pedido ou começo do e-mail').fill(emailAna); await dona.keyboard.press('Enter')
-  await dona.waitForURL(/busca=tela-ana/); await dona.getByRole('article').filter({ hasText: emailAna }).waitFor()
-  assert.equal(await dona.getByRole('article').count(), 1)
+  await dona.waitForURL(/busca=tela-ana/); // O endereço muda antes da lista: espera a lista nova, em que todo pedido é da Ana.
+  await dona.waitForFunction((e) => { const l = [...document.querySelectorAll('article')]; return l.length === 1 && l[0].textContent.includes(e) }, emailAna)
   await dona.getByLabel('Número do pedido ou começo do e-mail').fill('ninguem@'); await dona.keyboard.press('Enter')
   await dona.getByText('Nenhum pedido para “ninguem@”').waitFor()
   await dona.goto(`${LOJA}/painel/#loja`); await dona.getByText(`${emailDona}: admin`).waitFor()
@@ -232,6 +232,18 @@ await passo('painel: acha pedido pelo e-mail, mostra equipe e histórico do esto
   await dona.getByLabel('Nome, SKU ou marca').fill(nome); await dona.keyboard.press('Enter')
   await dona.getByRole('link', { name: nome }).click()
   await dona.getByText(/Últimas mudanças no estoque/).click(); await dona.getByText(/\+4, ficou 4: primeiro lote/).waitFor()
+})
+await passo('painel: busca antiga que falha atrasada não apaga a tela nova nem rouba o foco', async () => {
+  await dona.goto(`${LOJA}/painel/#pedidos`); await dona.getByRole('heading', { name: 'Pedidos', exact: true }).waitFor()
+  let falhar; const segura = new Promise((r) => { falhar = r })
+  await dona.route('**/api/painel/pedidos?*busca=lenta*', async (r) => { await segura; await r.abort() }, { times: 1 })
+  const pediu = dona.waitForRequest(/busca=lenta/), falhou = dona.waitForEvent('requestfailed', (r) => /busca=lenta/.test(r.url()))
+  await dona.getByLabel('Número do pedido ou começo do e-mail').fill('lenta'); await dona.keyboard.press('Enter'); await pediu
+  await dona.getByRole('link', { name: 'Produtos', exact: true }).click()
+  const campo = dona.getByLabel('Nome, SKU ou marca'); await campo.fill('past')
+  falhar(); await falhou; await dona.waitForTimeout(300)
+  assert.equal(await dona.getByRole('button', { name: 'Tentar de novo' }).count(), 0)
+  assert.equal(await campo.inputValue(), 'past'); assert.ok(await campo.evaluate((c) => c === document.activeElement))
 })
 await passo('painel: ocultar e excluir tira da loja', async () => {
   await dona.goto(`${LOJA}/painel/#produtos`); await dona.getByLabel('Nome, SKU ou marca').fill(nome); await dona.keyboard.press('Enter'); await dona.getByRole('link', { name: nome }).click()
