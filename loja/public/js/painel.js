@@ -187,10 +187,13 @@ async function abrir() {
   alvo.className = ''
   alvo.replaceChildren(...conteudo.flat().filter(Boolean))
 }
-const abrirOuAvisar = () => abrir().catch((e) => { avisar(e); alvo.replaceChildren(h('button', { type: 'button', class: 'leve', onclick: () => location.reload() }, 'Tentar de novo')) })
+// Resposta ou erro de uma tela que já saiu não mexe na atual.
+const abrirOuAvisar = () => { const tela = abrir(), minha = vez; return tela.catch((e) => { if (minha !== vez) return; avisar(e); alvo.replaceChildren(h('button', { type: 'button', class: 'leve', onclick: () => location.reload() }, 'Tentar de novo')) }) }
 addEventListener('hashchange', async () => {
   avisar(); feito('')
-  await abrirOuAvisar()
+  const tela = abrirOuAvisar(), minha = vez
+  await tela
+  if (minha !== vez) return
   const t = alvo.querySelector('h2')
   if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); scrollTo(0, 0) }
 })

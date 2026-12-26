@@ -33,5 +33,6 @@ Cada item nasceu de um defeito reproduzido no código `b00ac8f`.
 | 18 | Painel com mais de 1000 produtos | lista em páginas, busca por nome, SKU ou marca, e mostra o que está acabando (o Supabase cortaria em 1000) |
 | 19 | Pedido e equipe no painel | acha pedido por número ou e-mail; o admin vê quem tem acesso; o histórico do estoque aparece |
 | 20 | Conta do cliente | tela sem pedidos legível; troca de senha pede a atual e derruba os outros aparelhos; excluir a conta apaga a pessoa e preserva a venda |
+| 21 | Busca antiga no painel | se ela falha depois que a pessoa já mudou de tela, a tela nova e o foco do teclado ficam como estão (o erro tomava o lugar da tela) |
 
 **Fora do alcance até o Hako decidir:** preço, estoque e fotos reais; frete; pagamento; termos e política de privacidade da loja; projeto Supabase e conta Cloudflare de produção.
