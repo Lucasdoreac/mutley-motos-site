@@ -1,7 +1,7 @@
 import { Erro, doSupabase } from './erros.js'
 
 const ACESSO = '__Host-acesso', RENOVA = '__Host-renova'
-const SO_LEEM = new Set(['buscar_produtos', 'cotar', 'meu_papel', 'ver_pedido', 'painel_pedidos'])
+const SO_LEEM = new Set(['buscar_produtos', 'cotar', 'meu_papel', 'ver_pedido', 'painel_pedidos', 'painel_produtos', 'listar_equipe'])
 const cookie = (nome, valor, vida) => `${nome}=${valor}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${vida}`
 
 function lerCookie(req, nome) {
@@ -105,6 +105,34 @@ export async function entrar(c, rota, corpo) {
   if (!d.access_token) throw new Erro(202, 'CONFIRME_EMAIL')
   guardar(c, d)
   return { email: c.atual.email, papel: await c.comConta().rpc('meu_papel', {}) }
+}
+
+// Trocar a senha e excluir a conta pedem a senha de novo: sessão esquecida aberta não basta.
+async function confirmarSenha(c, password) {
+  const { email } = await lerSessao(c)
+  const r = await c.bruto('auth/v1/token?grant_type=password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
+  if (r.status >= 500) throw new Erro(503, 'BANCO_FORA')
+  if (r.status === 429) throw new Erro(429, 'MUITAS_TENTATIVAS')
+  if (!r.ok) throw new Erro(400, 'SENHA_ATUAL_ERRADA')
+  guardar(c, await r.json())
+}
+
+export async function trocarSenha(c, atual, nova) {
+  await confirmarSenha(c, atual)
+  const { token } = c.atual
+  const r = await c.bruto('auth/v1/user', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: nova }) }, token)
+  if (r.status >= 500) throw new Erro(503, 'BANCO_FORA')
+  if (!r.ok) throw new Erro(400, 'SENHA_NAO_TROCADA')
+  // Quem entrou com a senha antiga em outro aparelho não consegue mais renovar o login.
+  const saiu = await c.bruto('auth/v1/logout?scope=others', { method: 'POST' }, token).then((x) => x.ok, () => false)
+  return { ok: true, outros_sairam: saiu }
+}
+
+export async function excluirConta(c, senha) {
+  await confirmarSenha(c, senha)
+  await c.rpc('excluir_conta', {})
+  esquecer(c)
+  return { ok: true }
 }
 
 export async function encerrar(c) {

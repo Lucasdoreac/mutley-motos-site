@@ -1,10 +1,11 @@
 // API da loja. Os arquivos de public/ são servidos pela Cloudflare sem passar por aqui.
 // Não existe chave de administrador neste código: tudo vai ao banco com o login de quem pediu.
 import { Erro, traduzir } from './erros.js'
-import { supabase, entrar, encerrar, lerSessao } from './supabase.js'
+import { supabase, entrar, encerrar, excluirConta, lerSessao, trocarSenha } from './supabase.js'
 
 const LIMITE_JSON = 32 * 1024
 const LIMITE_IMAGEM = 2 * 1024 * 1024
+const ACABANDO = 2 // unidades: aviso de reposição no painel
 const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
 async function lerCorpo(req, limite) {
@@ -97,6 +98,18 @@ const rotas = [
   ['POST', '/api/entrar', 'todos', (c) => entrarOuCriar(c, 'token?grant_type=password')],
   ['POST', '/api/sair', 'todos', async (c) => { await encerrar(c); return { ok: true } }],
 
+  ['POST', '/api/conta/senha', 'conta', async (c) => {
+    const d = await c.json(), nova = String(d.nova ?? '')
+    if (nova.length < 8 || nova.length > 72) throw new Erro(400, 'SENHA_CURTA')
+    await limitarSenha(c)
+    return trocarSenha(c, String(d.atual ?? ''), nova)
+  }],
+  ['POST', '/api/conta/excluir', 'conta', async (c) => {
+    const d = await c.json()
+    await limitarSenha(c)
+    return excluirConta(c, String(d.senha ?? ''))
+  }],
+
   ['GET', '/api/carrinho', 'conta', (c) => c.db('rest/v1/carrinho_itens?select=variacao_id,quantidade&order=variacao_id')],
   ['PUT', '/api/carrinho', 'conta', async (c) => {
     const d = await c.json()
@@ -123,7 +136,15 @@ const rotas = [
   }],
   ['POST', '/api/pedidos/:id/cancelar', 'conta', (c, { id }) => c.rpc('mudar_status', { p_id: uuid(id), p_status: 'cancelado', p_nota: '' })],
 
-  ['GET', '/api/painel/produtos', 'equipe', (c) => c.db(`rest/v1/produtos?select=id,ativo,categoria_id,${FICHA}&order=nome${ORDENS}`)],
+  ['GET', '/api/painel/produtos', 'equipe', (c) => {
+    const b = c.url.searchParams
+    return c.rpc('painel_produtos', { p_q: b.get('q') ?? '', p_acabando: b.get('acabando') === '1' ? ACABANDO : null, p_pagina: Math.min(inteiro(b.get('pagina')) || 1, 1000) })
+  }],
+  ['GET', '/api/painel/produtos/:id', 'equipe', async (c, { id }) => {
+    const [p] = await c.db(`rest/v1/produtos?id=eq.${inteiro(id) ?? 0}&select=id,ativo,categoria_id,${FICHA}${ORDENS}`)
+    if (!p) throw new Erro(404, 'NAO_ENCONTRADO')
+    return p
+  }],
   ['POST', '/api/painel/produtos', 'equipe', async (c) => (await c.gravar('POST', 'produtos', escolher(await c.json(), CAMPOS.produtos)))[0]],
   ['PATCH', '/api/painel/produtos/:id', 'equipe', async (c, { id }) => c.um('PATCH', `produtos?id=eq.${inteiro(id)}`, escolher(await c.json(), CAMPOS.produtos))],
   ['DELETE', '/api/painel/produtos/:id', 'equipe', async (c, { id }) => {
@@ -165,12 +186,13 @@ const rotas = [
   ['PATCH', '/api/painel/categorias/:id', 'equipe', async (c, { id }) => c.um('PATCH', `categorias?id=eq.${inteiro(id)}`, escolher(await c.json(), CAMPOS.categorias))],
   ['DELETE', '/api/painel/categorias/:id', 'equipe', async (c, { id }) => { await c.um('DELETE', `categorias?id=eq.${inteiro(id)}`); return { ok: true } }],
   ['GET', '/api/painel/pedidos', 'equipe', (c) =>
-    c.rpc('painel_pedidos', { p_status: c.url.searchParams.get('status') || null, p_pagina: inteiro(c.url.searchParams.get('pagina')) || 1 })],
+    c.rpc('painel_pedidos', { p_status: c.url.searchParams.get('status') || null, p_pagina: inteiro(c.url.searchParams.get('pagina')) || 1, p_busca: c.url.searchParams.get('busca') ?? '' })],
   ['POST', '/api/painel/pedidos/:id/status', 'equipe', async (c, { id }) => {
     const d = await c.json()
     return c.rpc('mudar_status', { p_id: uuid(id), p_status: String(d.status ?? ''), p_nota: String(d.nota ?? '') })
   }],
   ['PATCH', '/api/painel/loja', 'equipe', async (c) => c.um('PATCH', 'loja_config?id=is.true', escolher(await c.json(), ['aceita_pedidos']))],
+  ['GET', '/api/painel/papeis', 'equipe', (c) => c.rpc('listar_equipe', {})],
   ['POST', '/api/painel/papeis', 'equipe', async (c) => {
     const d = await c.json()
     await c.rpc('definir_papel', { p_email: String(d.email ?? ''), p_papel: String(d.papel ?? '') })
@@ -186,12 +208,15 @@ async function apagarArquivo(c, caminho) {
   await c.db(`storage/v1/object/produtos/${caminho}`, { method: 'DELETE' }).catch((e) => console.warn('arquivo sobrou', caminho, e.codigo))
 }
 
+const endereco = (c) => c.req.headers.get('cf-connecting-ip') ?? 'local'
+async function limitarSenha(c) { await limitar(c.env.LIMITE_ENTRADA, `${endereco(c)}|${(await c.sessao()).id}`) }
+
 async function entrarOuCriar(c, rota) {
   const d = await c.json()
   const email = String(d.email ?? '').trim().toLowerCase(), senha = String(d.senha ?? '')
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new Erro(400, 'EMAIL_INVALIDO')
   if (senha.length < 8 || senha.length > 72) throw new Erro(400, 'SENHA_CURTA')
-  const ip = c.req.headers.get('cf-connecting-ip') ?? 'local'
+  const ip = endereco(c)
   // Por conta, contra adivinhar senha; por endereço, contra criar contas em massa.
   await limitar(c.env.LIMITE_IP, ip)
   await limitar(c.env.LIMITE_ENTRADA, `${ip}|${email}`)

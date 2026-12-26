@@ -40,16 +40,19 @@ server-host = "127.0.0.1"
 server-port = ${portaRest}
 `)
   const rest = spawn(POSTGREST, [`${dir}/rest.conf`], { stdio: 'ignore', env: { ...process.env, DYLD_LIBRARY_PATH: `${PG}/../lib` } })
+  let caiu = ''
+  rest.once('exit', (n) => { caiu = `saiu com código ${n}` }).once('error', (e) => { caiu = e.message })
   const base = `http://127.0.0.1:${portaRest}`
-  for (let i = 0; ; i++) { try { if ((await fetch(`${base}/categorias?limit=1`)).ok) break } catch {} if (i > 100) throw Error('PostgREST não subiu'); await new Promise((r) => setTimeout(r, 100)) }
+  // Sem o PostgREST, encerra também o Postgres que este processo abriu.
+  for (let i = 0; ; i++) { try { if ((await fetch(`${base}/categorias?limit=1`)).ok) break } catch {} if (caiu || i > 100) { pg.kill('SIGINT'); rmSync(dir, { recursive: true, force: true }); throw Error(`PostgREST não subiu: ${caiu || 'demorou demais'}. Confira POSTGREST_BIN; a versão 14.3 funciona no Mac sem instalar nada.`) } await new Promise((r) => setTimeout(r, 100)) }
 
   const servico = { authorization: `Bearer ${assinar({ role: 'service_role' })}`, 'content-type': 'application/json', 'accept-profile': 'auth', 'content-profile': 'auth', prefer: 'return=representation' }
   const renovas = new Map(), arquivos = new Map()
   const estado = { fora: false, vida: 3600 }
   const senhaDe = (s) => scryptSync(s, 'teste', 32).toString('hex')
-  const sessao = (u) => {
-    const r = randomUUID(); renovas.set(r, u)
-    return { access_token: assinar({ sub: u.id, email: u.email, role: 'authenticated' }, estado.vida), refresh_token: r, expires_in: estado.vida, token_type: 'bearer', user: { id: u.id, email: u.email } }
+  const sessao = (u, sid = randomUUID()) => {
+    const r = randomUUID(); renovas.set(r, { u, sid })
+    return { access_token: assinar({ sub: u.id, email: u.email, role: 'authenticated', session_id: sid }, estado.vida), refresh_token: r, expires_in: estado.vida, token_type: 'bearer', user: { id: u.id, email: u.email } }
   }
 
   const srv = createServer(async (req, res) => {
@@ -78,12 +81,23 @@ server-port = ${portaRest}
         if (p === '/auth/v1/token') {
           if (search.includes('refresh_token')) {
             const u = renovas.get(d.refresh_token)
-            return u ? dar(200, sessao(u)) : dar(400, { error_code: 'refresh_token_not_found' })
+            return u ? dar(200, sessao(u.u, u.sid)) : dar(400, { error_code: 'refresh_token_not_found' })
           }
           const [u] = await (await fetch(`${base}/users?email=eq.${encodeURIComponent((d.email ?? '').toLowerCase())}`, { headers: servico })).json()
           return u && u.senha === senhaDe(d.password ?? '') ? dar(200, sessao(u)) : dar(400, { error_code: 'invalid_credentials' })
         }
-        if (p === '/auth/v1/logout') return dar(204, {})
+        const quem = JSON.parse(Buffer.from((req.headers.authorization ?? '').split('.')[1] ?? 'e30', 'base64url'))
+        if (!quem.sub) return dar(401, { error_code: 'no_authorization' })
+        if (p === '/auth/v1/logout') {
+          for (const [r, s] of renovas) if (s.u.id === quem.sub && (s.sid === quem.session_id) !== search.includes('others')) renovas.delete(r)
+          res.writeHead(204); return res.end()
+        }
+        if (p === '/auth/v1/user' && req.method === 'PUT') {
+          const alvo = `${base}/users?id=eq.${quem.sub}`, [u] = await (await fetch(alvo, { headers: servico })).json()
+          if (!u || (d.password ?? '').length < 8 || u.senha === senhaDe(d.password)) return dar(422, { error_code: 'same_password' })
+          await fetch(alvo, { method: 'PATCH', headers: servico, body: JSON.stringify({ senha: senhaDe(d.password) }) })
+          return dar(200, { id: u.id, email: u.email })
+        }
       }
       const pub = p.match(/^\/storage\/v1\/object\/public\/produtos\/(.+)$/)
       if (pub) { const a = arquivos.get(pub[1]); return a ? dar(200, a.corpo, a.tipo) : dar(404, { error: 'not_found' }) }

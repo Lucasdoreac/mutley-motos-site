@@ -12,15 +12,18 @@ O site em `../` continua no GitHub Pages, sem loja e sem dado de cliente. Esta p
 | Banco, permissões e estoque | Funciona em ambiente isolado |
 | Publicação | Só ensaio (`--dry-run`) |
 | Produtos, preços, estoque e fotos reais | Não existem em nenhum repositório; faltam |
+| Troca de senha e exclusão da conta pelo próprio cliente | Funciona em ambiente isolado |
 | Pagamento, frete, termos e privacidade | Fora, à espera de decisão |
 | Encaixe em modelos reais de moto | Falta: exige tabela conferida; as motos daqui são inventadas |
-| Troca de senha por e-mail e confirmação de conta | Fora: dependem de um serviço de e-mail |
+| Recuperar senha esquecida e confirmar conta | Fora: dependem de um serviço de e-mail |
+| Pedido parado | O estoque fica preso até alguém cancelar; não há prazo automático |
+| Erro de digitação na busca | "pastlha" não acha "pastilha"; só acento, caixa e plural são tratados |
 
 Critérios em [EVAL.md](EVAL.md), congelados antes do código.
 
 ## Como rodar no Mac, sem Docker
 
-Precisa de Node 22.19 ou mais novo, `postgresql@16` do Homebrew e o binário do [PostgREST](https://github.com/PostgREST/postgrest/releases).
+Precisa de Node 22.19 ou mais novo, `postgresql@16` do Homebrew e o binário do [PostgREST 14.3](https://github.com/PostgREST/postgrest/releases/tag/v14.3) (a versão 18 pede uma biblioteca a mais).
 
 ```sh
 npm ci
@@ -49,13 +52,15 @@ insert into private.papeis (user_id, papel) select id, 'admin' from auth.users w
 | O navegador manda só item, quantidade e o total que viu | Preço adulterado não vira preço; se mudou, a loja pede nova confirmação |
 | Cada compra leva uma chave única | Clique duplo ou internet caída não cria dois pedidos |
 | Estoque só muda por venda, cancelamento ou ajuste com motivo | Todo número tem de onde veio |
+| Trocar a senha e excluir a conta pedem a senha de novo | Conta esquecida aberta não basta para tomar ou apagar |
+| Conta excluída deixa o pedido encerrado, sem dono e sem recados | A venda e o estoque continuam fechando; o e-mail some |
 | Não pede endereço nem telefone | Entrega é combinada depois; menos dado pessoal guardado |
 | `pagamento` só aceita `desativado` | Ligar cobrança exige nova migração, de propósito |
 
 ## O que veio de onde
 
 - Cores, letras, categorias e nomes de peças: site da Mutley Motos, neste repositório. O vermelho ficou um tom mais escuro para o texto branco ser legível.
-- Motor da loja (API, banco e testes): o mesmo da loja da [Taverna da Impressão](https://github.com/Lucasdoreac/taverna-da-impressao-site), copiado em 25/12/2026. Correção em uma precisa ser levada à outra.
+- Motor da loja (API, banco e testes): o mesmo da loja da [Taverna da Impressão](https://github.com/Lucasdoreac/taverna-da-impressao-site), copiado em 25/12/2026. Correção em uma precisa ser levada à outra. **Ainda não levado à Taverna:** a migração `20261225213000_maturidade.sql` e as mudanças de API e tela que vieram com ela.
 - Ilustrações: desenhadas para esta loja por `ferramentas/ilustrar.mjs`. Não são fotos da peça, e a ficha avisa.
 - Letras: Racing Sans One e Open Sans, licença OFL (`public/fontes/LICENCA.txt`).
 
@@ -85,7 +90,8 @@ Antes de aceitar pedido real:
 
 - resolver o uso do nome e do personagem Mutley;
 - cadastrar peça, preço, estoque, foto e a lista de motos em que cada uma serve, e só então desligar o aviso de teste (`loja_config.demonstracao`);
-- ligar a confirmação de e-mail e um serviço de envio, e criar a tela de troca de senha;
+- ligar a confirmação de e-mail e um serviço de envio, e criar a tela de senha esquecida;
+- definir por quanto tempo um pedido parado segura o estoque;
 - ajustar os limites de login do Supabase: para ele, todos os clientes chegam com o endereço do Worker;
 - escolher pagamento e frete, e publicar termos, trocas e privacidade;
 - definir cópia de segurança do banco;

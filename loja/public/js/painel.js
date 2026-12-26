@@ -5,7 +5,7 @@ let papel, loja
 const admin = () => papel === 'admin'
 const feito = (t) => { $('feito').textContent = t }
 const PROXIMO = { recebido: ['em_producao', 'cancelado'], em_producao: ['pronto', 'cancelado'], pronto: ['entregue', 'cancelado'], entregue: [], cancelado: [] }
-const VERBO = { em_producao: 'Pôr em produção', pronto: 'Marcar como pronto', entregue: 'Marcar como entregue', cancelado: 'Cancelar e devolver estoque' }
+const VERBO = { em_producao: 'Começar a separar', pronto: 'Marcar como pronto', entregue: 'Marcar como entregue', cancelado: 'Cancelar e devolver estoque' }
 
 function confirmar(pergunta) {
   const d = $('confirmar')
@@ -37,38 +37,50 @@ const lerForm = (f) => Object.fromEntries([...f.elements].filter((c) => c.name).
 const emSlug = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 const SLUG = { pattern: '[a-z0-9]+(-[a-z0-9]+)*', title: 'Letras minúsculas sem acento, números e hífen', autocapitalize: 'none', spellcheck: 'false' }
 
+const procurar = (rotulo, valor, url) => {
+  const id = `c${++serie}`
+  return h('form', { role: 'search', 'aria-label': rotulo, class: 'procurar', onsubmit: (e) => { e.preventDefault(); location.hash = url(e.currentTarget.elements.busca.value.trim()) } }, h('label', { for: id }, rotulo),
+    h('div', { class: 'junto' }, h('input', { id, name: 'busca', type: 'search', value: valor, maxlength: '80', autocapitalize: 'none', spellcheck: 'false' }), h('button', { type: 'submit', class: 'leve' }, 'Procurar')))
+}
+
 async function pedidos(b) {
-  const status = b.get('status') ?? '', pagina = Number(b.get('pagina')) || 1
-  const d = await api('GET', `painel/pedidos?status=${status}&pagina=${pagina}`), ultima = Math.max(1, Math.ceil(d.total / 20))
-  const url = (s, p) => `#pedidos?${new URLSearchParams({ ...(s && { status: s }), ...(p > 1 && { pagina: p }) })}`
-  return [h('h2', {}, 'Pedidos'),
+  const status = b.get('status') ?? '', busca = b.get('busca') ?? '', pagina = Number(b.get('pagina')) || 1
+  const d = await api('GET', `painel/pedidos?${new URLSearchParams({ status, busca, pagina })}`), ultima = Math.max(1, Math.ceil(d.total / 20))
+  const url = (s, p, q = busca) => `#pedidos?${new URLSearchParams({ ...(s && { status: s }), ...(q && { busca: q }), ...(p > 1 && { pagina: p }) })}`
+  return [h('h2', {}, 'Pedidos'), procurar('Número do pedido ou começo do e-mail', busca, (q) => url(status, 1, q)),
     h('nav', { class: 'categorias', 'aria-label': 'Situação' }, [['', 'Todos'], ...Object.entries(SITUACAO)].map(([s, t]) => h('a', { href: url(s), 'aria-current': s === status ? 'true' : null }, t))),
     ...(d.pedidos.length ? d.pedidos.map((p) => {
       const nota = campo('Recado para o cliente (opcional)', 'nota', '', { maxlength: '300' })
       return h('article', { class: 'cartao pedido-painel' },
         h('header', {}, h('h3', {}, `Pedido ${p.numero}`), h('p', { class: 'situacao' }, SITUACAO[p.status]), h('p', {}, reais(p.subtotal_centavos))),
-        h('p', {}, `${p.email} · ${data(p.criado_em)}`),
+        h('p', {}, `${p.email ?? 'Conta excluída'} · ${data(p.criado_em)}`),
         h('ul', {}, p.itens.map((i) => h('li', {}, `${i.quantidade} × ${i.produto}, ${i.variacao} (${i.sku})`))),
         PROXIMO[p.status].length > 0 && [nota, h('div', { class: 'acoes' }, PROXIMO[p.status].map((s) => h('button', { type: 'button', class: s === 'cancelado' ? 'leve' : null, 'aria-label': `${VERBO[s]}: pedido ${p.numero}`, onclick: fazer(async () => {
           if (s === 'cancelado' && !(await confirmar(`Cancelar o pedido ${p.numero}? As peças voltam ao estoque e não dá para desfazer.`))) return false
           await api('POST', `painel/pedidos/${p.id}/status`, { status: s, nota: nota.querySelector('input').value })
         }, `Pedido ${p.numero}: ${SITUACAO[s].toLowerCase()}.`) }, VERBO[s])))])
-    }) : [h('p', {}, status ? 'Nenhum pedido nessa situação.' : 'Nenhum pedido ainda.')]),
+    }) : [h('p', {}, busca ? `Nenhum pedido para “${busca}”${status ? ' nessa situação' : ''}.` : status ? 'Nenhum pedido nessa situação.' : 'Nenhum pedido ainda.')]),
     ultima > 1 && h('nav', { class: 'paginas', 'aria-label': 'Páginas de pedidos' }, pagina > 1 && h('a', { href: url(status, pagina - 1) }, 'Anterior'), `Página ${pagina} de ${ultima}`, pagina < ultima && h('a', { href: url(status, pagina + 1) }, 'Próxima'))]
 }
 
-async function produtos() {
-  const lista = await api('GET', 'painel/produtos')
+async function produtos(b) {
+  const q = b.get('q') ?? '', acabando = b.get('acabando') === '1', pagina = Number(b.get('pagina')) || 1
+  const d = await api('GET', `painel/produtos?${new URLSearchParams({ q, acabando: acabando ? '1' : '', pagina })}`), ultima = Math.max(1, Math.ceil(d.total / d.por_pagina))
+  const url = (m) => { const x = { q, acabando: acabando && '1', ...m }; return `#produtos?${new URLSearchParams(Object.entries(x).filter(([, v]) => v))}` }
   return [h('h2', {}, 'Produtos'), admin() && h('div', { class: 'acoes' }, h('a', { class: 'botao', href: '#produto?id=novo' }, 'Novo produto')),
-    h('table', { class: 'empilha' }, h('thead', {}, h('tr', {}, ['Produto', 'Categoria', 'Na loja'].map((t) => h('th', { scope: 'col' }, t)), h('th', { scope: 'col', class: 'num' }, 'Estoque'))),
-      h('tbody', {}, lista.map((p) => h('tr', {}, h('td', {}, h('a', { href: `#produto?id=${p.id}` }, p.nome)), h('td', {}, p.categoria.nome),
-        h('td', {}, !p.ativo ? 'Oculto' : p.variacoes.some((v) => v.ativa) ? 'Visível' : 'Falta variação'), h('td', { class: 'num' }, String(p.variacoes.reduce((s, v) => s + v.estoque, 0)))))))]
+    procurar('Nome, SKU ou marca', q, (v) => url({ q: v })),
+    h('nav', { class: 'categorias', 'aria-label': 'Estoque' }, [[false, 'Todos'], [true, 'Acabando: 2 ou menos']].map(([v, t]) => h('a', { href: url({ acabando: v && '1' }), 'aria-current': v === acabando ? 'true' : null }, t))),
+    !d.total && h('p', {}, 'Nenhum produto encontrado.'),
+    d.total > 0 && h('table', { class: 'empilha' }, h('thead', {}, h('tr', {}, ['Produto', 'Categoria', 'Na loja'].map((t) => h('th', { scope: 'col' }, t)), h('th', { scope: 'col', class: 'num' }, 'Estoque'))),
+      h('tbody', {}, d.produtos.map((p) => h('tr', {}, h('td', {}, h('a', { href: `#produto?id=${p.id}` }, p.nome)), h('td', {}, p.categoria),
+        h('td', {}, !p.ativo ? 'Oculto' : p.vende ? 'Visível' : 'Falta variação'), h('td', { class: 'num' }, String(p.estoque)))))),
+    ultima > 1 && h('nav', { class: 'paginas', 'aria-label': 'Páginas de produtos' }, pagina > 1 && h('a', { href: url({ pagina: pagina - 1 }) }, 'Anterior'), `Página ${pagina} de ${ultima}`, pagina < ultima && h('a', { href: url({ pagina: pagina + 1 }) }, 'Próxima'))]
 }
 
 async function produto(b) {
   const novo = b.get('id') === 'novo'
-  const [lista, categorias] = await Promise.all([novo ? [] : api('GET', 'painel/produtos'), api('GET', 'painel/categorias')])
-  const p = novo ? { nome: '', slug: '', resumo: '', descricao: '', marca: '', serve: [], etiquetas: [], ativo: false, variacoes: [], imagens: [] } : lista.find((x) => String(x.id) === b.get('id'))
+  const [achado, categorias] = await Promise.all([novo ? null : api('GET', `painel/produtos/${encodeURIComponent(b.get('id') || '0')}`).catch((e) => { if (e.status !== 404) throw e }), api('GET', 'painel/categorias')])
+  const p = novo ? { nome: '', slug: '', resumo: '', descricao: '', marca: '', serve: [], etiquetas: [], ativo: false, variacoes: [], imagens: [] } : achado
   if (!p) return [h('h2', {}, 'Produto não encontrado'), h('a', { href: '#produtos' }, 'Voltar aos produtos')]
   const form = h('form', { class: 'cartao', 'aria-labelledby': 'dados', onsubmit: fazer(async (f) => {
     const d = lerForm(f)
@@ -113,8 +125,19 @@ async function produto(b) {
       await api('POST', `painel/variacoes/${v.id}/estoque`, { delta: Number(d.delta), motivo: d.motivo }, { 'idempotency-key': chave })
     }, `Estoque de ${v.sku} atualizado.`) }, h('p', {}, 'Em estoque: ', h('strong', {}, String(v.estoque))),
     h('div', { class: 'campos' }, campo('Entrada ou saída', 'delta', '', { type: 'number', step: '1', required: true, dica: 'Use −2 para tirar duas.' }), campo('Motivo', 'motivo', '', { required: true, minlength: '3', maxlength: '200' }),
-      h('button', { type: 'submit', class: 'leve' }, 'Registrar no estoque')))
+      h('button', { type: 'submit', class: 'leve' }, 'Registrar no estoque')),
+    historico(v))
   }
+  // Só busca quando alguém abre: cada variação tem o seu.
+  const historico = (v) => h('details', { class: 'historico', ontoggle: async (e) => {
+    const d = e.currentTarget
+    if (!d.open || d.dataset.lido) return
+    d.dataset.lido = '1'
+    try {
+      const l = await api('GET', `painel/variacoes/${v.id}/estoque`)
+      d.append(l.length ? h('ul', {}, l.map((m) => h('li', {}, `${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta)}, ficou ${m.saldo}: ${m.motivo} · ${data(m.criado_em)}`))) : h('p', {}, 'Nenhuma mudança registrada.'))
+    } catch (x) { delete d.dataset.lido; d.open = false; avisar(x) }
+  } }, h('summary', {}, `Últimas mudanças no estoque de ${v.sku}`))
   const fotos = () => [h('h2', {}, 'Imagens'), h('ul', { class: 'fotos' }, p.imagens.map((i) => h('li', {}, h('div', { class: 'moldura' }, h('img', { src: imagem(i.caminho), alt: i.alt, width: '380', height: '290' })), i.origem,
     admin() && h('button', { type: 'button', class: 'leve', 'aria-label': `Excluir imagem: ${i.alt}`, onclick: fazer(async () => { if (!(await confirmar('Excluir esta imagem?'))) return false; await api('DELETE', `painel/imagens/${i.id}`) }, 'Imagem excluída.') }, 'Excluir')))),
   admin() && h('form', { class: 'cartao', 'aria-labelledby': 'nova-imagem', onsubmit: fazer(async (f) => {
@@ -143,12 +166,13 @@ async function categorias() {
 }
 
 async function ajustes() {
+  const gente = admin() ? await api('GET', 'painel/papeis') : []
   return [h('h2', {}, 'Loja'), !admin() && h('p', { class: 'recado' }, 'Só o admin muda a loja.'),
     admin() && h('form', { class: 'cartao', 'aria-labelledby': 'aberta', onsubmit: fazer(async (f) => { loja = await api('PATCH', 'painel/loja', lerForm(f)) }, 'Loja atualizada.') },
       h('h3', { id: 'aberta' }, 'Receber pedidos'), marcar('A loja aceita pedidos novos', 'aceita_pedidos', loja.aceita_pedidos), h('p', { class: 'dica' }, 'O pagamento está desligado e não pode ser ligado por aqui.'),
       h('div', { class: 'acoes' }, h('button', { type: 'submit' }, 'Salvar'))),
     admin() && h('form', { class: 'cartao', 'aria-labelledby': 'papeis', onsubmit: fazer(async (f) => api('POST', 'painel/papeis', lerForm(f)), 'Permissão atualizada.') },
-      h('h3', { id: 'papeis' }, 'Quem trabalha na loja'), h('div', { class: 'campos' }, campo('E-mail da conta', 'email', '', { type: 'email', required: true, autocomplete: 'off', dica: 'A pessoa precisa ter criado a conta antes.' }),
+      h('h3', { id: 'papeis' }, 'Quem trabalha na loja'), h('ul', {}, gente.map((g) => h('li', {}, `${g.email}: ${g.papel === 'admin' ? 'admin' : 'equipe'}`))), h('div', { class: 'campos' }, campo('E-mail da conta', 'email', '', { type: 'email', required: true, autocomplete: 'off', dica: 'A pessoa precisa ter criado a conta antes.' }),
         campo('Permissão', 'papel', 'equipe', { opcoes: [['equipe', 'Equipe: pedidos e estoque'], ['admin', 'Admin: tudo'], ['cliente', 'Tirar permissão']] })),
       h('div', { class: 'acoes' }, h('button', { type: 'submit' }, 'Salvar permissão')))]
 }

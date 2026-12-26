@@ -103,7 +103,10 @@ test('painel: cliente barrado, equipe opera, admin muda o catálogo', async () =
 })
 
 test('imagem: só admin, tipo real, tamanho e origem', async () => {
-  const id = (await admin.ir('GET', '/api/painel/produtos')).d.find((p) => p.slug === 'disco-de-freio').id
+  const id = (await admin.ir('GET', '/api/painel/produtos?q=EX-DISCO')).d.produtos[0].id
+  assert.equal((await admin.ir('GET', `/api/painel/produtos/${id}`)).d.slug, 'disco-de-freio')
+  assert.equal((await admin.ir('GET', '/api/painel/produtos/999999999')).status, 404)
+  assert.equal((await admin.ir('GET', '/api/painel/produtos/x')).status, 404)
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
   const alvo = `/api/painel/produtos/${id}/imagens?alt=Foto+de+teste&origem=Gerada+no+teste`
   assert.equal((await equipe.ir('POST', alvo, png)).status, 403)
@@ -132,6 +135,37 @@ test('login vencido se renova sozinho; login falso não entra', async () => {
   falso.potes.set('__Host-acesso', `${b({ alg: 'HS256' })}.${b({ sub: uuid(), role: 'service_role', exp: 9999999999 })}.x`)
   assert.equal((await falso.ir('GET', '/api/painel/pedidos')).status, 401)
   assert.equal((await falso.ir('GET', '/api/sessao')).d.conta, null)
+})
+
+test('trocar a senha pede a atual e derruba os outros aparelhos', async () => {
+  const a = navegador(), b = navegador(), nova = 'senha-de-teste-2', email = await a.conta('api-troca')
+  await b.ir('POST', '/api/entrar', { email, senha: SENHA })
+  assert.equal((await visita.ir('POST', '/api/conta/senha', { atual: SENHA, nova })).status, 401)
+  assert.equal((await a.ir('POST', '/api/conta/senha', { atual: 'errada-errada', nova })).d.erro, 'SENHA_ATUAL_ERRADA')
+  assert.equal((await a.ir('POST', '/api/conta/senha', { atual: SENHA, nova: 'curta' })).d.erro, 'SENHA_CURTA')
+  assert.equal((await a.ir('POST', '/api/conta/senha', { atual: SENHA, nova: SENHA })).d.erro, 'SENHA_NAO_TROCADA')
+  const r = await a.ir('POST', '/api/conta/senha', { atual: SENHA, nova })
+  assert.deepEqual(r.d, { ok: true, outros_sairam: true })
+  assert.equal((await a.ir('GET', '/api/pedidos')).status, 200, 'quem trocou continua dentro')
+  a.potes.delete('__Host-acesso'); assert.equal((await a.ir('GET', '/api/pedidos')).status, 200, 'e consegue renovar')
+  b.potes.delete('__Host-acesso'); assert.equal((await b.ir('GET', '/api/pedidos')).status, 401, 'o outro não renova')
+  assert.equal((await visita.ir('POST', '/api/entrar', { email, senha: SENHA })).status, 401)
+  assert.equal((await navegador().ir('POST', '/api/entrar', { email, senha: nova })).status, 200)
+})
+
+test('excluir a conta pede a senha e não deixa voltar', async () => {
+  const a = navegador(), email = await a.conta('api-exclui')
+  assert.equal((await a.ir('POST', '/api/conta/excluir', { senha: 'errada-errada' })).d.erro, 'SENHA_ATUAL_ERRADA')
+  assert.equal((await a.ir('GET', '/api/pedidos')).status, 200)
+  assert.equal((await a.ir('POST', '/api/conta/excluir', { senha: SENHA })).status, 200)
+  assert.equal(a.potes.size, 0)
+  assert.equal((await visita.ir('POST', '/api/entrar', { email, senha: SENHA })).status, 401)
+})
+
+test('só o admin lista quem tem acesso', async () => {
+  assert.ok((await admin.ir('GET', '/api/painel/papeis')).d.some((g) => g.papel === 'equipe'))
+  assert.equal((await equipe.ir('GET', '/api/painel/papeis')).status, 403)
+  assert.equal((await ana.ir('GET', '/api/painel/papeis')).status, 403)
 })
 
 test('muitas senhas erradas seguidas são freadas', async () => {

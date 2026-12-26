@@ -22,7 +22,7 @@ export function lerPreco(t) {
   return /^\d{1,6}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : null
 }
 export const imagem = (caminho) => (caminho?.startsWith('envio/') ? `/api/imagens/${caminho.slice(6)}` : `/${caminho ?? 'marca.svg'}`)
-export const SITUACAO = { recebido: 'Recebido', em_producao: 'Em produção', pronto: 'Pronto', entregue: 'Entregue', cancelado: 'Cancelado' }
+export const SITUACAO = { recebido: 'Recebido', em_producao: 'Em separação', pronto: 'Pronto', entregue: 'Entregue', cancelado: 'Cancelado' }
 
 export class Falha extends Error {}
 export async function api(metodo, caminho, corpo, extra = {}) {
@@ -57,6 +57,7 @@ function gravar(n, v) {
   memoria[n] = v
   try { v == null ? localStorage.removeItem(NOMES[n]) : localStorage.setItem(NOMES[n], JSON.stringify(v)) } catch { /* navegação privada: vale só nesta página */ }
 }
+export const LINHAS = 50 // o mesmo limite do pedido no banco
 export function itens() {
   const v = ler('carrinho')
   return Array.isArray(v) ? v.filter((i) => Number.isInteger(i?.variacao_id) && i.quantidade >= 1 && i.quantidade <= 20) : []

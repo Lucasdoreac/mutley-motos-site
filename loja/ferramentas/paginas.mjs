@@ -96,6 +96,7 @@ const PAGINAS = {
 <p id="troca">Ainda não tem conta? <a href="?criar=1" id="trocar">Criar conta</a></p>` },
   'conta/index.html': { titulo: 'Minha conta', script: 'conta', corpo: `<h1>Minha conta</h1>
 <div id="recados" role="alert"></div>
+<p id="feito" role="status" class="feito"></p>
 <div id="conta" class="espera"><p role="status">Buscando seus pedidos…</p></div>` },
   'pedido/index.html': { titulo: 'Pedido', script: 'pedido', corpo: `<div id="recados" role="alert"></div>
 <div id="pedido" class="espera"><p role="status">Abrindo o pedido…</p></div>` },

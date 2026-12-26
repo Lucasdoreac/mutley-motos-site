@@ -200,6 +200,9 @@ th { color: var(--fraco); font-weight: 600; }
 .campos .largo { grid-column: 1 / -1; }
 .campos .marcar { margin: 0; }
 .cartao h3 { margin-top: 0; }
+.procurar { max-width: 32rem; margin-bottom: 1.25rem; }
+.procurar input { flex: 1; min-width: 0; }
+.historico summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .pedido-painel header { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: baseline; justify-content: space-between; }
 .pedido-painel h3, .pedido-painel p { margin: 0; overflow-wrap: anywhere; }
 .pedido-painel ul { margin: .75rem 0; padding-inline-start: 1.2rem; }

@@ -18,6 +18,10 @@ const preparar = (sku, n) => sql(`update public.variacoes set estoque = ${n} whe
 test('busca ignora acento, caixa e plural, e trata curinga como texto', async () => {
   const achar = async (q, extra = {}) => (await visita.rpc('buscar_produtos', { p_q: q, ...extra })).d
   for (const q of ['pistao', 'PISTÃO', 'pistões', 'pistao pinca']) assert.equal((await achar(q)).produtos[0]?.slug, 'pistao-da-pinca', q)
+  for (const [um, varios, slug] of [['anel', 'anéis', 'kit-de-aneis'], ['retentor', 'retentores', 'retentor-de-bengala'], ['amortecedor', 'amortecedores', 'par-de-molas'], ['protetor', 'protetores', 'protetor-de-escapamento'], ['cobre', 'cobres', 'junta-do-escapamento'], ['junta', 'juntas', 'junta-do-cabecote']]) {
+    const [a, b] = [await achar(um), await achar(varios)].map((d) => d.produtos.map((p) => p.slug))
+    assert.ok(a.includes(slug), um); assert.deepEqual(b, a, varios)
+  }
   assert.equal((await achar('valvula')).total, 1)
   assert.equal((await achar('ex-disco')).total, 1)
   for (const q of ['%', '_', '\\', "' or 1=1 --"]) assert.equal((await achar(q)).total, 0, q)
@@ -242,6 +246,80 @@ test('loja fechada não aceita pedido', async () => {
   await admin.pedir('PATCH', 'loja_config?id=is.true', { aceita_pedidos: false })
   try { assert.equal((await comprar(beto, [{ variacao_id: abrac, quantidade: 1 }], 900)).d.message, 'PEDIDOS_FECHADOS') }
   finally { await admin.pedir('PATCH', 'loja_config?id=is.true', { aceita_pedidos: true }) }
+})
+
+test('juntar carrinhos para em 50 linhas e o resultado ainda pode ser cotado', async () => {
+  const s = `t-${uuid().slice(0, 8)}`, c = await contaNoBanco('cheio')
+  const { d: [p] } = await admin.pedir('POST', 'produtos', { categoria_id: 1, slug: s, nome: 'Lote', ativo: true })
+  await admin.pedir('POST', 'variacoes', Array.from({ length: 80 }, (_, i) => ({ produto_id: p.id, sku: `${s.toUpperCase()}-${i}`, nome: `v${i}`, preco_centavos: 100 })))
+  const linhas = (await admin.pedir('GET', `variacoes?produto_id=eq.${p.id}&select=id&order=id`)).d.map((v) => ({ variacao_id: v.id, quantidade: 1 }))
+  try {
+    await c.rpc('guardar_carrinho', { p_itens: linhas.slice(0, 40) })
+    for (let i = 0; i < 2; i++) await c.rpc('guardar_carrinho', { p_itens: [{ ...linhas[0], quantidade: 3 }, ...linhas.slice(40, 80)], p_juntar: true })
+    const { d } = await c.pedir('GET', 'carrinho_itens?select=variacao_id,quantidade&order=variacao_id')
+    assert.equal(d.length, 50); assert.equal(d[0].quantidade, 3)
+    assert.deepEqual(d.slice(0, 40).map((x) => x.variacao_id), linhas.slice(0, 40).map((x) => x.variacao_id), 'o que já era da conta fica')
+    assert.equal((await c.rpc('cotar', { p_itens: d })).d.itens.length, 50)
+  } finally { await admin.pedir('DELETE', `produtos?id=eq.${p.id}`) }
+})
+
+test('painel acha produto e pedido num catálogo com mais de 1000 itens', async () => {
+  await sql(`insert into public.produtos (categoria_id, slug, nome, ativo) select 1, 't-m' || g, 'Zz peça ' || g, false from generate_series(1, 1200) g;
+    insert into public.variacoes (produto_id, sku, nome, preco_centavos, estoque) select id, upper(slug), 'Única', 100, 9 from public.produtos where slug like 't-m%'`)
+  try {
+    const lista = async (a) => (await equipe.rpc('painel_produtos', a)).d
+    const tudo = await lista({}), ultima = Math.ceil(tudo.total / tudo.por_pagina)
+    assert.ok(tudo.total > 1200); assert.equal(tudo.produtos.length, 50)
+    assert.equal((await lista({ p_pagina: ultima })).produtos.length, tudo.total % 50 || 50)
+    assert.deepEqual((await lista({ p_q: 't-m1200' })).produtos.map((p) => p.nome), ['Zz peça 1200'], 'por SKU')
+    assert.ok((await lista({ p_q: 'RETENTORES' })).produtos.some((p) => p.nome === 'Retentor de bengala'))
+    assert.equal((await lista({ p_q: '%' })).total, 0)
+  } finally { await sql(`delete from public.produtos where slug like 't-m%'`) }
+  await preparar('EX-MOLAS', 2); await preparar('EX-ABRAC-1', 3)
+  const baixo = (await equipe.rpc('painel_produtos', { p_acabando: 2 })).d.produtos.map((p) => p.nome)
+  assert.ok(baixo.includes('Par de molas') && baixo.includes('Ponteira')); assert.ok(!baixo.includes('Abraçadeira'))
+  const { d: ped } = await comprar(beto, [{ variacao_id: abrac, quantidade: 1 }], 900)
+  const achar = async (p_busca, p_status) => (await equipe.rpc('painel_pedidos', { p_busca, p_status })).d
+  assert.deepEqual((await achar(String(ped.numero))).pedidos.map((p) => p.id), [ped.id])
+  assert.ok((await achar(beto.email.toUpperCase())).pedidos.every((p) => p.email === beto.email))
+  assert.equal((await achar(String(ped.numero), 'entregue')).total, 0)
+  for (const f of ['painel_produtos', 'painel_pedidos']) { assert.equal((await ana.rpc(f, {})).status, 403); assert.ok((await visita.rpc(f, {})).status >= 400) }
+})
+
+test('só o admin vê quem trabalha na loja', async () => {
+  const { d } = await admin.rpc('listar_equipe', {})
+  assert.equal(d.find((g) => g.email === equipe.email)?.papel, 'equipe'); assert.ok(!d.some((g) => g.email === ana.email))
+  for (const quem of [ana, equipe]) assert.equal((await quem.rpc('listar_equipe', {})).status, 403)
+  assert.ok((await visita.rpc('listar_equipe', {})).status >= 400)
+})
+
+test('excluir a conta: some a pessoa, fica a venda; pedido aberto impede', async () => {
+  await preparar('EX-ABRAC-1', 10)
+  const c = await contaNoBanco('sai')
+  const { d: p } = await comprar(c, [{ variacao_id: abrac, quantidade: 1 }], 900)
+  await c.rpc('guardar_carrinho', { p_itens: [{ variacao_id: pistao, quantidade: 1 }] })
+  assert.equal((await c.rpc('excluir_conta', {})).d.message, 'CONTA_COM_PEDIDO_ABERTO')
+  for (const s of ['em_producao', 'pronto', 'entregue']) await equipe.rpc('mudar_status', { p_id: p.id, p_status: s, p_nota: 'recado com o nome da pessoa' })
+  assert.ok((await c.rpc('excluir_conta', {})).status < 300)
+  assert.equal(await sql(`select count(*) from auth.users where id = '${c.id}'`), '0')
+  assert.equal(await sql(`select count(*) from public.carrinho_itens where user_id = '${c.id}'`), '0')
+  assert.equal(await sql(`select (user_id is null) || ' ' || status || ' ' || subtotal_centavos from public.pedidos where id = '${p.id}'`), 'true entregue 900')
+  assert.equal(await sql(`select count(*) from public.pedido_eventos where pedido_id = '${p.id}' and nota <> ''`), '0')
+  // O login antigo ainda não venceu, mas já não lê nem compra; e ninguém herda o pedido sem dono.
+  assert.equal((await c.pedir('GET', 'pedidos')).d.length, 0)
+  assert.ok((await comprar(c, [{ variacao_id: abrac, quantidade: 1 }], 900)).status >= 400)
+  assert.equal((await beto.rpc('ver_pedido', { p_id: p.id })).d, null)
+  assert.equal(await estoque('EX-ABRAC-1'), 9)
+  const no = (await equipe.rpc('painel_pedidos', { p_busca: String(p.numero) })).d.pedidos[0]
+  assert.equal(no.email, null); assert.equal(no.id, p.id)
+  assert.ok((await visita.rpc('excluir_conta', {})).status >= 400)
+})
+
+test('o último admin não consegue excluir a própria conta', async () => {
+  const outros = await sql(`with x as (delete from private.papeis where papel = 'admin' and user_id <> '${admin.id}' returning user_id) select coalesce(json_agg(user_id), '[]') from x`)
+  try { assert.equal((await admin.rpc('excluir_conta', {})).d.message, 'ULTIMO_ADMIN') }
+  finally { for (const id of JSON.parse(outros)) await sql(`insert into private.papeis values ('${id}', 'admin')`) }
+  assert.equal((await admin.rpc('meu_papel', {})).d, 'admin')
 })
 
 test('toda tabela tem RLS e nenhuma função de dono fica exposta', async () => {

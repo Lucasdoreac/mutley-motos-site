@@ -21,4 +21,17 @@ Os itens 1 a 13 vêm da loja da Taverna. O item 14 foi escrito com a adaptação
 | 13 | Entrega | migração do zero, `wrangler deploy --dry-run`, CI sem segredo, testes contra o Supabase de verdade em contêiner |
 | 14 | Sua moto | escolher a moto mostra o que serve nela e as peças universais; a escolha fica guardada e a ficha diz se serve |
 
+## Acrescentados na revisão de 25/12/2026
+
+Cada item nasceu de um defeito reproduzido no código `b00ac8f`.
+
+| # | Critério | Passa se |
+|---|---|---|
+| 15 | Plural na busca | "anel", "retentores", "amortecedores" e "protetores" acham o mesmo que a outra forma da palavra (davam zero) |
+| 16 | Carrinho cheio | juntar dois carrinhos para em 50 linhas e ainda dá para cotar e tirar itens (passava de 50 e travava a página) |
+| 17 | Rede cai ao entrar | o carrinho do visitante chega à conta na página seguinte, sem apagar o que ela já tinha (perdia o do visitante) |
+| 18 | Painel com mais de 1000 produtos | lista em páginas, busca por nome, SKU ou marca, e mostra o que está acabando (o Supabase cortaria em 1000) |
+| 19 | Pedido e equipe no painel | acha pedido por número ou e-mail; o admin vê quem tem acesso; o histórico do estoque aparece |
+| 20 | Conta do cliente | tela sem pedidos legível; troca de senha pede a atual e derruba os outros aparelhos; excluir a conta apaga a pessoa e preserva a venda |
+
 **Fora do alcance até o Hako decidir:** preço, estoque e fotos reais; frete; pagamento; termos e política de privacidade da loja; projeto Supabase e conta Cloudflare de produção.

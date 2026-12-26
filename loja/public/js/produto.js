@@ -1,4 +1,4 @@
-import { $, h, api, reais, imagem, texto, tentarDeNovo, mudarCarrinho, itens, minhaMoto } from './base.js'
+import { $, h, api, reais, imagem, texto, tentarDeNovo, mudarCarrinho, itens, LINHAS, minhaMoto } from './base.js'
 
 const slug = new URLSearchParams(location.search).get('p') ?? ''
 // Diz se serve na moto escolhida na loja, sem esconder a lista completa.
@@ -42,6 +42,10 @@ function mostrar(p) {
     const v = escolhida(), n = quantos.valueAsNumber, ja = itens().find((i) => i.variacao_id === v.id)?.quantidade ?? 0, teto = Math.min(20, v.estoque)
     if (ja + n > teto) {
       retorno.textContent = ja ? `Você já tem ${ja} no carrinho, e o máximo agora é ${teto}.` : `O máximo agora é ${teto}.`
+      return
+    }
+    if (!ja && itens().length >= LINHAS) {
+      retorno.textContent = `O carrinho já tem ${LINHAS} peças diferentes, o máximo por pedido. Feche este pedido ou tire uma.`
       return
     }
     por.disabled = true
