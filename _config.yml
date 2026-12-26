@@ -1,0 +1,2 @@
+# A loja não roda no GitHub Pages: fica fora do que é publicado.
+exclude: [loja, node_modules, vendor, Gemfile, Gemfile.lock]
